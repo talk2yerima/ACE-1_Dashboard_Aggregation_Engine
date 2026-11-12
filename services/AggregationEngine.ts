@@ -61,16 +61,25 @@ export interface CrossSheetLookup {
   matchColumn: string;
   /** Optional filters on fromSheet rows — only matching rows contribute to the lookup set. */
   lookupFilters?: FilterDef[];
+  /** Optional inclusive day window between a source-row date and matching lookup-row date. */
+  dateWindow?: {
+    sourceDateColumn: string;
+    lookupDateColumn: string;
+    minDays: number;
+    maxDays: number;
+  };
 }
 
 export interface IndicatorDef {
   name: string;
   description?: string;
+  outputName?: string;
   source: string;
   requiredColumns: string[];
   computedColumns?: ComputedColumnDef[];
   filters: FilterDef[];
   anyOf?: FilterDef[];   // OR group: row counted if it passes at least one of these
+  anyOfGroups?: FilterDef[][]; // OR across groups, with AND semantics within each group
   crossSheetLookup?: CrossSheetLookup;
   groupBy: string[];
   aggregation: AggregationMethod;
@@ -370,6 +379,12 @@ export class AggregationEngine {
         catFilters.add(f.column);
         if (f.ref) catFilters.add(f.ref);
       }
+      for (const group of (ind.anyOfGroups ?? [])) {
+        for (const f of group) {
+          catFilters.add(f.column);
+          if (f.ref) catFilters.add(f.ref);
+        }
+      }
       // Track the matchColumn for cross-sheet lookup
       if (ind.crossSheetLookup) catFilters.add(ind.crossSheetLookup.matchColumn);
       indFilterCols.set(ind.name, catFilters);
@@ -381,8 +396,12 @@ export class AggregationEngine {
 
     // crossSheetSets: indName → Set of values collected from fromSheet for cross-sheet lookup
     const crossSheetSets = new Map<string, Set<string>>();
+    const crossSheetDates = new Map<string, Map<string, Set<number>>>();
     for (const ind of this.indicatorsConfig.indicators) {
-      if (ind.crossSheetLookup) crossSheetSets.set(ind.name, new Set());
+      if (ind.crossSheetLookup) {
+        crossSheetSets.set(ind.name, new Set());
+        if (ind.crossSheetLookup.dateWindow) crossSheetDates.set(ind.name, new Map());
+      }
     }
 
     // Org-unit raw data: col1-prefix → { stateRaw, lgaRaw, facilityRaw }
@@ -405,6 +424,15 @@ export class AggregationEngine {
         const colFreq = freq.get(col);
         if (!colFreq || colFreq.size === 0) continue;
         const sorted = [...colFreq.entries()].sort((a, b) => b[1] - a[1]);
+        // Rank calibration exists for workbooks whose categorical cells resolve to
+        // numeric shared-string UIDs. If the top values are already readable text
+        // (e.g. inline-string workbooks), relabelling by frequency would corrupt
+        // them ("HTS" -> "OPD"), so leave such columns untouched.
+        const topValues = sorted.slice(0, labels.length).map(([v]) => v.trim());
+        if (topValues.some(v => !/^\d+$/.test(v))) {
+          this.logger.info(`  [${col}] values are already text — rank calibration skipped`);
+          continue;
+        }
         const colMap = new Map<string, string>();
         for (let i = 0; i < Math.min(labels.length, sorted.length); i++) {
           const [normVal, count] = sorted[i];
@@ -434,6 +462,7 @@ export class AggregationEngine {
         // Categorical filters that apply to mapped values (exclude dateMode)
         const catFilters   = ind.filters.filter(f => f.operator !== 'dateMode');
         const anyOfFilters = ind.anyOf ?? [];
+        const anyOfGroups = ind.anyOfGroups ?? [];
 
         // Final accumulator after mapping + re-grouping
         const finalAcc  = new Map<string, StreamAcc>();
@@ -496,11 +525,12 @@ export class AggregationEngine {
           }
 
           // Apply categorical filters on mapped values
-          if (catFilters.length > 0 || anyOfFilters.length > 0) {
+          if (catFilters.length > 0 || anyOfFilters.length > 0 || anyOfGroups.length > 0) {
             const passedStr: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(mapped)) passedStr[k] = v;
             if (catFilters.length > 0 && !this.filterEngine.passesAll(passedStr, catFilters)) continue;
             if (anyOfFilters.length > 0 && !this.filterEngine.passesAny(passedStr, anyOfFilters)) continue;
+            if (anyOfGroups.length > 0 && !anyOfGroups.some(group => this.filterEngine.passesAll(passedStr, group))) continue;
           }
 
           this.stats.filteredRows += acc.count;
@@ -538,7 +568,7 @@ export class AggregationEngine {
             State:          kc['State']      ?? '',
             Facility:       kc['Facility']   ?? '',
             DATIMCode:      kc['DATIMCode']  ?? '',
-            Indicator:      ind.name,
+            Indicator:      ind.outputName ?? ind.name,
             Disaggregation: ind.disaggregation ?? 'Total',
             Category:       kc[ind.disaggregation ?? ''] ?? 'Total',
             Sex:            kc['Sex']        ?? '',
@@ -640,6 +670,7 @@ export class AggregationEngine {
       const predefined = this.sheetHeaders[sheetName] as string[] | undefined;
       const headers: string[] = predefined ? ['', ...predefined] : [];
       let isFirstRow = !predefined;
+      let isFirstWorksheetRow = true;
 
       this.logger.info(
         `  Streaming sheet: ${sheetName} (${indicators.map(i => i.name).join(', ')})` +
@@ -647,6 +678,14 @@ export class AggregationEngine {
       );
 
       for await (const row of worksheetReader) {
+        if (isFirstWorksheetRow) {
+          isFirstWorksheetRow = false;
+          if (predefined && this.isKnownPositionalHeaderRow(row as ExcelJS.Row, sheetName)) {
+            this.logger.info(`  Detected and skipped ${sheetName} header row; using corrected positional schema`);
+            continue;
+          }
+        }
+
         if (isFirstRow) {
           isFirstRow = false;
           (row as ExcelJS.Row).eachCell((cell, col) => {
@@ -735,7 +774,17 @@ export class AggregationEngine {
             if (!this.filterEngine.passesAll(normRecord, lookup.lookupFilters)) continue;
           }
           const val = String(record[lookup.fromColumn] ?? '').trim();
-          if (val) set.add(val);
+          if (val) {
+            set.add(val);
+            if (lookup.dateWindow) {
+              const lookupDate = this.dateHelper.parse(record[lookup.dateWindow.lookupDateColumn]);
+              if (lookupDate) {
+                const datesByValue = crossSheetDates.get(indName)!;
+                if (!datesByValue.has(val)) datesByValue.set(val, new Set());
+                datesByValue.get(val)!.add(lookupDate.startOf('day').valueOf());
+              }
+            }
+          }
         }
 
         // ── Per-indicator accumulation ─────────────────────────────────────────
@@ -757,6 +806,21 @@ export class AggregationEngine {
             const set = crossSheetSets.get(ind.name);
             const matchVal = String(record[ind.crossSheetLookup.matchColumn] ?? '').trim();
             if (!set || !matchVal || !set.has(matchVal)) continue;
+
+            const dateWindow = ind.crossSheetLookup.dateWindow;
+            if (dateWindow) {
+              const sourceDate = this.dateHelper.parse(record[dateWindow.sourceDateColumn]);
+              const lookupDates = crossSheetDates.get(ind.name)?.get(matchVal);
+              if (!sourceDate || !lookupDates) continue;
+              const sourceDay = sourceDate.startOf('day');
+              const hasDateMatch = [...lookupDates].some(timestamp => {
+                const lookupDate = this.dateHelper.parse(new Date(timestamp));
+                if (!lookupDate) return false;
+                const daysAfterSource = lookupDate.startOf('day').diff(sourceDay, 'day');
+                return daysAfterSource >= dateWindow.minDays && daysAfterSource <= dateWindow.maxDays;
+              });
+              if (!hasDateMatch) continue;
+            }
           }
 
           // ── Row period label ──────────────────────────────────────────────────
@@ -813,12 +877,17 @@ export class AggregationEngine {
 
           if (ind.valueColumn) {
             const v = record[ind.valueColumn];
-            const n = typeof v === 'number' ? v : parseFloat(String(v));
-            if (!isNaN(n)) {
-              entry.acc.sum += n;
-              if (n < entry.acc.min) entry.acc.min = n;
-              if (n > entry.acc.max) entry.acc.max = n;
-              entry.acc.distinctSet.add(String(v));
+            const valueStr = String(v ?? '').trim();
+            if (ind.aggregation === 'COUNTDISTINCT') {
+              if (valueStr) entry.acc.distinctSet.add(valueStr);
+            } else {
+              const n = typeof v === 'number' ? v : parseFloat(String(v));
+              if (!isNaN(n)) {
+                entry.acc.sum += n;
+                if (n < entry.acc.min) entry.acc.min = n;
+                if (n > entry.acc.max) entry.acc.max = n;
+                entry.acc.distinctSet.add(valueStr);
+              }
             }
           }
         }
@@ -950,6 +1019,34 @@ export class AggregationEngine {
         record[def.name] = hasValue ? record[def.then!] : record[def.else!];
       }
     }
+  }
+
+  private isKnownPositionalHeaderRow(row: ExcelJS.Row, sheetName: string): boolean {
+    const normalize = (value: unknown): string => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const signatures: Record<string, Record<number, string[]>> = {
+      CombinedRADET: {
+        4: ['Facility', 'Facility Name'],
+        5: ['DATIMCode', 'DatimId'],
+        6: ['PatientId', 'Patient ID'],
+        16: ['Age'],
+        17: ['CareEntryPoint', 'Care Entry Point'],
+      },
+      CombinedHTS: {
+        1: ['DATIMCode', 'DatimId'],
+        2: ['PatientId', 'Patient ID'],
+        23: ['FinalHIVTestResult'],
+        24: ['DateOfHIVTesting'],
+      },
+    };
+    const expectedHeaders = signatures[sheetName];
+    if (!expectedHeaders) return false;
+
+    let matchedHeaders = 0;
+    for (const [column, aliases] of Object.entries(expectedHeaders)) {
+      const actual = normalize(row.getCell(Number(column)).value);
+      if (aliases.some(alias => normalize(alias) === actual)) matchedHeaders++;
+    }
+    return matchedHeaders >= 4;
   }
 
   private resolveAccValue(acc: StreamAcc, ind: IndicatorDef): number {
