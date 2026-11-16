@@ -12,6 +12,7 @@ import { TargetService } from './services/TargetService';
 import { WorkbookReportWriter } from './services/WorkbookReportWriter';
 import { EdctService } from './services/EdctService';
 import { DateHelper, DateModeConfig } from './helpers/DateHelper';
+import { filterEdctOverlaps, loadEdctBlockedNames } from './helpers/EdctOverlapFilter';
 
 dayjs.extend(customParseFormat);
 
@@ -339,6 +340,8 @@ async function main(): Promise<void> {
         const edctSqlPath  = path.resolve(process.cwd(), 'scripts', 'edct_query.sql');
         const edctDateRange = new DateHelper(dateModeConfig).getGroupByDateRange();
         edctRows = await edctService.fetchDashboardRows(edctSqlPath, edctDateRange);
+        // BRIDGE indicators are computed from RADET; drop their EDCT copies to avoid double-counting.
+        edctRows = filterEdctOverlaps(edctRows, loadEdctBlockedNames(configDir), logger);
         for (const row of edctRows) {
           allRows.push(row);
           writer.writeCsvRow(csvStream, row);

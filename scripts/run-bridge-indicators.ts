@@ -31,7 +31,10 @@ function findWorkbook(): { filePath: string; reportDate: string } {
 async function main(): Promise<void> {
   const { filePath: workbookPath, reportDate } = findWorkbook();
   const originalConfig = yaml.load(fs.readFileSync(path.join(configDir, 'indicators.yaml'), 'utf8')) as IndicatorsConfig;
-  const bridgeIndicators = originalConfig.indicators.filter(indicator => Boolean(indicator.outputName));
+  // BRIDGE_ONLY=NAME1,NAME2 restricts the run to specific bridge indicators
+  const only = (process.env['BRIDGE_ONLY'] ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  const bridgeIndicators = originalConfig.indicators.filter(indicator =>
+    Boolean(indicator.outputName) && (only.length === 0 || only.includes(indicator.name)));
   if (bridgeIndicators.length === 0) throw new Error('No BRIDGE indicators with outputName were found.');
 
   const isolatedConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radet-bridge-config-'));
@@ -72,7 +75,8 @@ async function main(): Promise<void> {
     const dateModeConfig: DateModeConfig = {
       mode: 'CUSTOM',
       referenceDate: reportDate,
-      customStart: reportDate,
+      // BRIDGE_START=YYYY-MM-DD widens daily (dateMode) indicators to a range ending on reportDate
+      customStart: process.env['BRIDGE_START'] ?? reportDate,
       customEnd: reportDate,
     };
     const engine = new AggregationEngine({
