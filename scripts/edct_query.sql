@@ -1,16 +1,30 @@
--- Deduplicate each (DataElement × Facility × Sex × AgeGroup × CategoryComboId × ReportingDate)
--- by keeping only the latest submitted row, then SUM across CategoryCombos.
--- This prevents inflated totals caused by re-submissions of the same category combo.
+-- Every submission is summed EXCEPT exact sync duplicates.
+-- Multiple devices (tablets, clinics, spokes) submit data for the same facility,
+-- sex, age group and date, and each submission is a separate count that must be
+-- aggregated. (Until Nov 2026 this CTE kept only the latest row per
+-- DataElement × Facility × Sex × AgeGroup × CategoryCombo × ReportingDate, which
+-- dropped other devices' counts.)
+--
+-- The only rows removed are exact copies written twice by the sync: identical
+-- data element, facility, spoke, clinic (AdditionalOption), sex, age group,
+-- category combo, reporting date AND value, saved in the same second
+-- (CreatedAt truncated to the second). Rows that differ in any of these, even by
+-- a few seconds, are treated as separate submissions and kept.
+-- The CTE keeps the name "deduped" so the downstream CTEs are unchanged.
 WITH deduped AS (
     SELECT DISTINCT ON (
         "DataElementId",
         "State",
         "Facility",
         "Datim",
+        COALESCE("SpokeId", ''),
+        COALESCE("AdditionalOption", ''),
         "Sex",
         "AgeGroup",
         "CategoryComboId",
-        "ReportingDate"
+        "ReportingDate",
+        "Value",
+        date_trunc('second', "CreatedAt")
     )
         "DataElementId",
         "EntryPoint",
@@ -40,17 +54,6 @@ WITH deduped AS (
     OR "EntryPoint" IN ('EWS', 'NHMIS', 'NHMIS Addendum'))
     AND "ReportingDate" >= $1
     AND "ReportingDate" <= $2
-    ORDER BY
-        "DataElementId",
-        "State",
-        "Facility",
-        "Datim",
-        "Sex",
-        "AgeGroup",
-        "CategoryComboId",
-        "ReportingDate",
-        "UpdatedAt" DESC,
-        "Id" DESC
 ),
 violence_combined AS (
     SELECT
