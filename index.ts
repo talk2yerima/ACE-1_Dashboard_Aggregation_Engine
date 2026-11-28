@@ -12,6 +12,7 @@ import { TargetService } from './services/TargetService';
 import { WorkbookReportWriter } from './services/WorkbookReportWriter';
 import { EdctService } from './services/EdctService';
 import { DateHelper, DateModeConfig } from './helpers/DateHelper';
+import { filterEdctOverlaps, loadEdctBlockedNames } from './helpers/EdctOverlapFilter';
 
 dayjs.extend(customParseFormat);
 
@@ -339,6 +340,8 @@ async function main(): Promise<void> {
         const edctSqlPath  = path.resolve(process.cwd(), 'scripts', 'edct_query.sql');
         const edctDateRange = new DateHelper(dateModeConfig).getGroupByDateRange();
         edctRows = await edctService.fetchDashboardRows(edctSqlPath, edctDateRange);
+        // BRIDGE indicators are computed from RADET; drop their EDCT copies to avoid double-counting.
+        edctRows = filterEdctOverlaps(edctRows, loadEdctBlockedNames(configDir), logger);
         for (const row of edctRows) {
           allRows.push(row);
           writer.writeCsvRow(csvStream, row);
@@ -417,7 +420,11 @@ async function main(): Promise<void> {
   }
 
   // ── Upload CSV + XLSX together ─────────────────────────────────────────────
-  if (rowCount > 0 && connectionString) {
+  // SKIP_UPLOAD=1 keeps outputs local (connection string is still used to download the RADET)
+  const skipUpload = ['1', 'true', 'yes'].includes(String(process.env['SKIP_UPLOAD'] ?? '').trim().toLowerCase());
+  if (rowCount > 0 && skipUpload) {
+    logger.warn('  SKIP_UPLOAD is set — skipping blob upload; outputs kept in outputs/.');
+  } else if (rowCount > 0 && connectionString) {
     const filesToUpload: Array<{ filePath: string; contentType: string }> = [];
     if (fs.existsSync(csvPath)) {
       filesToUpload.push({ filePath: csvPath, contentType: 'text/csv' });

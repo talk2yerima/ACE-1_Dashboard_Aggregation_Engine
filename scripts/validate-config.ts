@@ -39,6 +39,7 @@ interface IndicatorDef {
   computedColumns?: ComputedColumnDef[];
   filters?: FilterDef[];
   anyOf?: FilterDef[];
+  anyOfGroups?: FilterDef[][];
   crossSheetLookup?: CrossSheetLookupDef;
   groupBy?: string[];
   aggregation?: string;
@@ -169,6 +170,9 @@ function main(): void {
 
     validateFilters(messages, sheetHeaders, indicator.source, computed, location, indicator.filters);
     validateFilters(messages, sheetHeaders, indicator.source, computed, location, indicator.anyOf);
+    for (const group of indicator.anyOfGroups ?? []) {
+      validateFilters(messages, sheetHeaders, indicator.source, computed, location, group);
+    }
 
     if (indicator.crossSheetLookup) {
       const lookup = indicator.crossSheetLookup;

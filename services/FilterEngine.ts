@@ -11,6 +11,7 @@ export interface FilterDef {
     | 'inList'
     | 'notInList'
     | 'dateMode'
+    | 'dateBeforeMode'
     | 'dateinRange'
     | 'dateNotInRange'
     | 'dateDiff'
@@ -119,6 +120,12 @@ export class FilterEngine {
       case 'dateMode': {
         const helper = this.getDateHelper(filter.column);
         return helper.isInRange(raw);
+      }
+
+      case 'dateBeforeMode': {
+        const helper = this.getDateHelper(filter.column);
+        const date = helper.parse(raw);
+        return !!date && date.isBefore(helper.getToday(), 'day');
       }
 
       case 'dateinRange': {

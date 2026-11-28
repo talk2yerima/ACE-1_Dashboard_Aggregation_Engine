@@ -4801,6 +4801,317 @@ indicators:
     aggregation: COUNT
     disaggregation: Sex
 
+  # ── BRIDGE Project Indicators (logic review pending — separate from core RADET config) ─────────────────────
+
+  - name: BRIDGE_HTS_TST_POS
+    description: "Number of individuals newly diagnosed with HIV who received their HIV-positive test results during the reporting period"
+    outputName: "Number of individuals newly diagnosed with HIV who received their HIV-positive test results during the reporting period"
+    source: CombinedHTS
+    periodColumn: DateOfHIVTesting
+    requiredColumns:
+      - FinalHIVTestResult
+      - DateOfHIVTesting
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: FinalHIVTestResult
+        operator: equals
+        value: "Positive"
+        caseSensitive: false
+      - column: DateOfHIVTesting
+        operator: dateMode
+        value: DAILY
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: TX_NEW_14D_LINKAGE
+    description: "Number of newly diagnosed clients initiated on ART within fourteen calendar days of the positive test date."
+    outputName: "Number of newly diagnosed clients initiated on ART within fourteen calendar days of the positive test date."
+    source: CombinedHTS
+    periodColumn: DateOfHIVTesting
+    requiredColumns:
+      - FinalHIVTestResult
+      - DateOfHIVTesting
+      - PatientId
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    crossSheetLookup:
+      fromSheet: CombinedRADET
+      fromColumn: PatientId
+      matchColumn: PatientId
+      dateWindow:
+        sourceDateColumn: DateOfHIVTesting
+        lookupDateColumn: ARTStartDate
+        minDays: 0
+        maxDays: 14
+    filters:
+      - column: FinalHIVTestResult
+        operator: equals
+        value: "Positive"
+        caseSensitive: false
+      - column: DateOfHIVTesting
+        operator: dateMode
+        value: DAILY
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNTDISTINCT
+    valueColumn: PatientId
+    disaggregation: Sex
+
+  - name: HTS_TST_POS_REPORTING_PERIOD
+    description: "Total number of clients newly diagnosed HIV-positive in supported service delivery points in the reporting period."
+    outputName: "Total number of clients newly diagnosed HIV-positive in supported service delivery points in the reporting period."
+    source: CombinedHTS
+    periodColumn: DateOfHIVTesting
+    requiredColumns:
+      - FinalHIVTestResult
+      - DateOfHIVTesting
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: FinalHIVTestResult
+        operator: equals
+        value: "Positive"
+        caseSensitive: false
+      - column: DateOfHIVTesting
+        operator: dateinRange
+        value: CurrentFY
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: BRIDGE_PVLSN
+    description: "Number of clients on ART with a viral load result under 1,000 copies/mL in the reporting period."
+    outputName: "Number of clients on ART with a viral load result under 1,000 copies/mL in the reporting period."
+    source: CombinedRADET
+    requiredColumns:
+      - CurrentARTStatus
+      - CurrentViralLoad
+      - DateOfCurrentVLResultSample
+      - ARTStartDate
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: CurrentARTStatus
+        operator: inList
+        value:
+          - "Active"
+          - "Active Restart"
+        caseSensitive: false
+      - column: CurrentViralLoad
+        operator: lessThan
+        value: 1000
+      - column: DateOfCurrentVLResultSample
+        operator: isNotNull
+      - column: DateOfCurrentVLResultSample
+        operator: dateDiff
+        ref: ARTStartDate
+        value: ">= 180"
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: PVLSD
+    description: "Number of clients on ART with a documented valid viral load result in the reported period."
+    outputName: "Number of clients on ART with a documented valid viral load result in the reported period."
+    source: CombinedRADET
+    requiredColumns:
+      - CurrentARTStatus
+      - DateOfCurrentVLResultSample
+      - ARTStartDate
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: CurrentARTStatus
+        operator: inList
+        value:
+          - "Active"
+          - "Active Restart"
+        caseSensitive: false
+      - column: DateOfCurrentVLResultSample
+        operator: isNotNull
+      - column: DateOfCurrentVLResultSample
+        operator: dateDiff
+        ref: ARTStartDate
+        value: ">= 180"
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: TB_TREATMENT_INTERVAL_REACHED
+    description: "Number of TB patients initiated on treatment who had reached each interval by the end of the reporting period, excluding deaths."
+    outputName: "Number of TB patients initiated on treatment who had reached each interval by the end of the reporting period, excluding deaths."
+    source: CombinedRADET
+    requiredColumns:
+      - CurrentARTStatus
+      - TBTreatmentStartDate
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: TBTreatmentStartDate
+        operator: isNotNull
+      # RADET records deaths as "Died" (older extracts used "Dead"); exclude both.
+      - column: CurrentARTStatus
+        operator: notContains
+        value: "died"
+        caseSensitive: false
+      - column: CurrentARTStatus
+        operator: notContains
+        value: "dead"
+        caseSensitive: false
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: TPT_N
+    description: "Number of TPT-eligible PLHIV initiated on TPT in the reporting period."
+    outputName: "Number of TPT-eligible PLHIV initiated on TPT in the reporting period."
+    source: CombinedRADET
+    periodColumn: DateOfTPTStart
+    requiredColumns:
+      - CurrentARTStatus
+      - DateOfTPTStart
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: CurrentARTStatus
+        operator: inList
+        value:
+          - "Active"
+          - "Active Restart"
+        caseSensitive: false
+      - column: DateOfTPTStart
+        operator: dateMode
+        value: DAILY
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
+  - name: TPT_D
+    description: "Number of PLHIV eligible for TPT in the reporting period."
+    outputName: "Number of PLHIV eligible for TPT in the reporting period."
+    source: CombinedRADET
+    requiredColumns:
+      - CurrentARTStatus
+      - EligibleForTPT
+      - ARTStartDate
+      - TBStatus
+      - LastPickupDate
+      - DateOfTPTStart
+      - ARTEnrollmentSetting
+      - Sex
+      - Age
+      - Facility
+      - DATIMCode
+      - State
+    filters:
+      - column: CurrentARTStatus
+        operator: inList
+        value:
+          - "Active"
+          - "Active Restart"
+        caseSensitive: false
+      - column: EligibleForTPT
+        operator: equals
+        value: "Yes"
+        caseSensitive: false
+    anyOfGroups:
+      - - column: ARTStartDate
+          operator: dateMode
+          value: DAILY
+      - - column: TBStatus
+          operator: inList
+          value:
+            - "No signs or symptoms of TB"
+            - "Not a TB Case"
+          caseSensitive: false
+        - column: ARTStartDate
+          operator: dateBeforeMode
+        - column: LastPickupDate
+          operator: dateMode
+          value: DAILY
+        - column: DateOfTPTStart
+          operator: dateMode
+          value: DAILY
+      - - column: TBStatus
+          operator: inList
+          value:
+            - "No signs or symptoms of TB"
+            - "Not a TB Case"
+          caseSensitive: false
+        - column: ARTStartDate
+          operator: dateBeforeMode
+        - column: LastPickupDate
+          operator: dateMode
+          value: DAILY
+        - column: DateOfTPTStart
+          operator: isNull
+    groupBy:
+      - Facility
+      - DATIMCode
+      - State
+      - ARTEnrollmentSetting
+      - Sex
+      - AgeBand
+    aggregation: COUNT
+    disaggregation: Sex
+
 
 # Formula-based indicators (calculated from other indicators)
 formulaIndicators:

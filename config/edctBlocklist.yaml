@@ -1,0 +1,47 @@
+# EDCT (PostgreSQL "Addons") rows to DROP before they are appended to the dashboard.
+#
+# These BRIDGE indicators are computed from RADET by this engine (see the
+# indicators in indicators.yaml that have an `outputName`). The same indicators
+# are also captured manually in EDCT under "NHMIS Addendum"; appending both
+# double-counts them on the dashboard.
+#
+# Matching (see helpers/EdctOverlapFilter.ts):
+#   - Any EDCT Section that matches a RADET bridge indicator's outputName is
+#     dropped automatically. Comparison ignores case, punctuation, spacing and a
+#     trailing "(CODE)" suffix, e.g. "... reporting period (HTS_TST_POS)".
+#   - The sections listed below are dropped too. They are EDCT wording variants
+#     of the same bridge indicators that the automatic match cannot catch.
+#
+# To stop blocking an indicator, remove it here AND remove its outputName from
+# indicators.yaml (otherwise the automatic match still applies).
+
+blockedSections:
+  # BRIDGE_HTS_TST_POS
+  - "Number of individuals newly diagnosed with HIV who received their HIV-positive test results during the reporting period (HTS_TST_POS)"
+
+  # TX_NEW_14D_LINKAGE
+  - "Number of newly diagnosed clients initiated on ART within fourteen calendar days of the positive test date."
+
+  # HTS_TST_POS_REPORTING_PERIOD
+  - "Total number of clients newly diagnosed HIV-positive in supported service delivery points in the reporting period."
+  - "Total number of clients newly diagnosed HIV-positive in supported service delivery points in the period."
+
+  # BRIDGE_PVLSN
+  - "Number of clients on ART with a viral load result under 1,000 copies/mL in the reporting period."
+  - "Number of clients on ART with a viral load result under 1,000 copies/mL in the period."
+
+  # PVLSD
+  - "Number of clients on ART with a documented valid viral load result in the reported period."
+  - "Number of clients on ART with a documented viral load result in the period."
+
+  # TB_TREATMENT_INTERVAL_REACHED
+  - "Number of TB patients initiated on treatment who had reached each interval by the end of the reporting period, excluding deaths."
+  - "Number of patients initiated on treatment who had reached each interval by the end of the period, excluding deaths."
+
+  # TPT_N
+  - "Number of TPT-eligible PLHIV initiated on TPT in the reporting period."
+  - "Number of TPT-eligible PLHIV initiated on TPT in the reporting period"
+
+  # TPT_D
+  - "Number of PLHIV eligible for TPT in the reporting period."
+  - "Number of PLHIV eligible for TPT in the reporting period"
